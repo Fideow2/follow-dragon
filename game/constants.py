@@ -48,3 +48,13 @@ PLANT_HOTKEYS = {
     2: SUNFLOWER, 
     3: WALNUT
 }
+
+# 重力方向常量（简化为上下两个方向）
+GRAVITY_DOWN = 1    # 向下（正值）
+GRAVITY_UP = -1     # 向上（负值）
+
+# 重力切换快捷键
+GRAVITY_HOTKEYS = {
+    'w': GRAVITY_UP,
+    's': GRAVITY_DOWN
+}

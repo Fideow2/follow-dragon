@@ -4,7 +4,7 @@ import random
 import math
 from .constants import *
 from .entities import Zombie, Bullet
-from .utils import get_grid_pos
+from .utils import get_grid_pos, get_support_position, is_valid_grid_position, is_edge_position
 
 class Game:
     def __init__(self):
@@ -57,6 +57,181 @@ class Game:
         # 植物血量设置
         self.plant_max_health = {PEASHOOTER: 100, SUNFLOWER: 100, WALNUT: 300}
         
+        # 重力系统
+        self.gravity_direction = GRAVITY_DOWN  # 默认向下重力
+        self.gravity_strength = 0.15  # 重力强度
+        
+        # 植物动画系统
+        self.falling_plants = []  # 正在掉落的植物列表 [(x, y, target_x, target_y, plant_type, health, progress)]
+        self.plant_fall_speed = 0.03  # 植物掉落速度（更慢让动画更平滑）
+        
+    def change_gravity(self, new_direction):
+        """改变重力方向"""
+        if new_direction != self.gravity_direction:
+            self.gravity_direction = new_direction
+            self.apply_gravity_to_all_plants()
+            # 重置所有僵尸的物理状态
+            for zombie in self.zombies:
+                zombie.on_ground = False
+                
+    def apply_gravity_to_all_plants(self):
+        """对所有植物应用重力"""
+        # 清空之前的掉落动画
+        self.falling_plants = []
+        
+        # 创建临时网格来计算新位置，避免冲突
+        temp_grid = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
+        temp_health = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
+        
+        # 收集所有植物信息
+        plants = []
+        for y in range(GRID_HEIGHT):
+            for x in range(GRID_WIDTH):
+                if self.grid[y][x] != 0:
+                    plants.append((x, y, self.grid[y][x], self.plant_health[y][x]))
+        
+        # 清空原网格
+        self.grid = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
+        self.plant_health = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
+        
+        # 按重力方向排序植物，让先落地的植物先处理
+        if self.gravity_direction > 0:  # 向下重力
+            plants.sort(key=lambda p: -p[1])  # 从下往上处理
+        else:  # 向上重力
+            plants.sort(key=lambda p: p[1])   # 从上往下处理
+        
+        # 让每个植物找到落地位置
+        for original_x, original_y, plant_type, health in plants:
+            new_x, new_y = self.find_landing_position_with_temp_grid(original_x, original_y, temp_grid)
+            
+            if is_valid_grid_position(new_x, new_y):
+                # 如果位置发生变化，添加到掉落动画
+                if new_x != original_x or new_y != original_y:
+                    start_pixel_x = GRID_START_X + original_x * CELL_SIZE + CELL_SIZE // 2
+                    start_pixel_y = GRID_START_Y + original_y * CELL_SIZE + CELL_SIZE // 2
+                    target_pixel_x = GRID_START_X + new_x * CELL_SIZE + CELL_SIZE // 2
+                    target_pixel_y = GRID_START_Y + new_y * CELL_SIZE + CELL_SIZE // 2
+                    
+                    self.falling_plants.append({
+                        'current_x': start_pixel_x,
+                        'current_y': start_pixel_y,
+                        'target_x': target_pixel_x,
+                        'target_y': target_pixel_y,
+                        'grid_x': new_x,
+                        'grid_y': new_y,
+                        'plant_type': plant_type,
+                        'health': health,
+                        'progress': 0.0
+                    })
+                
+                # 在临时网格中标记位置
+                temp_grid[new_y][new_x] = plant_type
+                temp_health[new_y][new_x] = health
+        
+        # 将临时网格复制回主网格（只处理没有动画的植物）
+        for y in range(GRID_HEIGHT):
+            for x in range(GRID_WIDTH):
+                if temp_grid[y][x] != 0:
+                    # 检查这个位置是否有掉落动画
+                    has_animation = any(p['grid_x'] == x and p['grid_y'] == y for p in self.falling_plants)
+                    if not has_animation:
+                        self.grid[y][x] = temp_grid[y][x]
+                        self.plant_health[y][x] = temp_health[y][x]
+                
+    def has_support(self, grid_x, grid_y):
+        """检查植物是否有支撑"""
+        # 如果在重力方向的边缘，有支撑
+        if is_edge_position(grid_x, grid_y, self.gravity_direction):
+            return True
+            
+        # 检查支撑位置是否有植物
+        support_x, support_y = get_support_position(grid_x, grid_y, self.gravity_direction)
+        if is_valid_grid_position(support_x, support_y):
+            return self.grid[support_y][support_x] != 0
+            
+        return False
+        
+    def find_landing_position_with_temp_grid(self, start_x, start_y, temp_grid):
+        """使用临时网格找到植物的落地位置"""
+        current_x, current_y = start_x, start_y
+        
+        while True:
+            # 计算下一个位置
+            if self.gravity_direction > 0:  # 向下重力
+                next_x, next_y = current_x, current_y + 1
+            else:  # 向上重力
+                next_x, next_y = current_x, current_y - 1
+            
+            # 如果到达边界，当前位置就是落地位置
+            if not is_valid_grid_position(next_x, next_y):
+                return current_x, current_y
+                
+            # 如果下一个位置在临时网格中有植物，当前位置就是落地位置
+            if temp_grid[next_y][next_x] != 0:
+                return current_x, current_y
+                
+            # 继续移动
+            current_x, current_y = next_x, next_y
+            
+    def find_landing_position(self, start_x, start_y):
+        """找到植物的落地位置"""
+        current_x, current_y = start_x, start_y
+        
+        while True:
+            # 计算下一个位置
+            if self.gravity_direction > 0:  # 向下重力
+                next_x, next_y = current_x, current_y + 1
+            else:  # 向上重力
+                next_x, next_y = current_x, current_y - 1
+            
+            # 如果到达边界，当前位置就是落地位置
+            if not is_valid_grid_position(next_x, next_y):
+                return current_x, current_y
+                
+            # 如果下一个位置有植物，当前位置就是落地位置
+            if self.grid[next_y][next_x] != 0:
+                return current_x, current_y
+                
+            # 继续移动
+            current_x, current_y = next_x, next_y
+            
+    def update_falling_plants(self):
+        """更新掉落植物动画"""
+        for plant in self.falling_plants[:]:  # 使用切片复制避免迭代时修改列表
+            # 更新动画进度
+            plant['progress'] += self.plant_fall_speed
+            
+            # 限制进度在0-1之间
+            progress = min(plant['progress'], 1.0)
+            
+            # 使用缓动函数让动画更平滑
+            eased_progress = self.ease_out_cubic(progress)
+            
+            # 使用线性插值计算当前位置
+            start_x = plant.get('start_x', plant['current_x'])
+            start_y = plant.get('start_y', plant['current_y'])
+            
+            # 如果是第一次更新，保存初始位置
+            if 'start_x' not in plant:
+                plant['start_x'] = plant['current_x']
+                plant['start_y'] = plant['current_y']
+                start_x = plant['current_x']
+                start_y = plant['current_y']
+            
+            # 计算当前位置
+            plant['current_x'] = start_x + (plant['target_x'] - start_x) * eased_progress
+            plant['current_y'] = start_y + (plant['target_y'] - start_y) * eased_progress
+            
+            # 如果动画完成，将植物放置到网格中
+            if plant['progress'] >= 1.0:
+                self.grid[plant['grid_y']][plant['grid_x']] = plant['plant_type']
+                self.plant_health[plant['grid_y']][plant['grid_x']] = plant['health']
+                self.falling_plants.remove(plant)
+                
+    def ease_out_cubic(self, t):
+        """缓出三次函数，让动画结束时更平滑"""
+        return 1 - pow(1 - t, 3)
+        
     def get_grid_pos(self, mouse_pos):
         """将鼠标位置转换为网格坐标"""
         x, y = mouse_pos
@@ -70,12 +245,20 @@ class Game:
     
     def can_place_plant(self, grid_x, grid_y):
         """检查是否可以在指定位置放置植物"""
-        # 如果是最底层，可以直接放置（只要位置为空）
-        if grid_y == GRID_HEIGHT - 1:
-            return self.grid[grid_y][grid_x] == 0
-        else:
-            # 其他层必须有下方支撑（下方有植物）
-            return self.grid[grid_y][grid_x] == 0 and self.grid[grid_y + 1][grid_x] != 0
+        # 位置必须为空
+        if self.grid[grid_y][grid_x] != 0:
+            return False
+            
+        # 检查是否在重力方向的边缘（可以直接放置）
+        if is_edge_position(grid_x, grid_y, self.gravity_direction):
+            return True
+            
+        # 其他位置必须有支撑
+        support_x, support_y = get_support_position(grid_x, grid_y, self.gravity_direction)
+        if is_valid_grid_position(support_x, support_y):
+            return self.grid[support_y][support_x] != 0
+            
+        return False
     
     def place_plant(self, plant_type, grid_x, grid_y):
         """在指定位置放置植物"""
@@ -107,7 +290,7 @@ class Game:
         return grid_x, grid_y
     
     def can_zombie_jump(self, zombie):
-        """检查僵尸是否可以跳跃"""
+        """检查僵尸是否可以跳跃（适应上下重力）"""
         grid_x, grid_y = self.get_zombie_grid_pos(zombie)
         
         # 检查僵尸前面半格是否有植物（让僵尸走得更近再跳）
@@ -118,51 +301,72 @@ class Game:
             front_has_plant = self.grid[grid_y][front_grid_x] != 0
             
             if front_has_plant:
-                # 检查前面植物的上方是否有植物
-                if grid_y - 1 >= 0:
-                    above_front_has_plant = self.grid[grid_y - 1][front_grid_x] != 0
-                    return not above_front_has_plant  # 如果上方没有植物，可以跳跃
-                else:
-                    return True  # 如果前面植物已经在最顶层，可以跳跃
+                # 根据重力方向检查是否可以跳跃
+                if self.gravity_direction > 0:  # 向下重力，跳到上方
+                    if grid_y - 1 >= 0:
+                        above_front_has_plant = self.grid[grid_y - 1][front_grid_x] != 0
+                        return not above_front_has_plant  # 如果上方没有植物，可以跳跃
+                    else:
+                        return True  # 如果前面植物已经在最顶层，可以跳跃
+                else:  # 向上重力，跳到下方
+                    if grid_y + 1 < GRID_HEIGHT:
+                        below_front_has_plant = self.grid[grid_y + 1][front_grid_x] != 0
+                        return not below_front_has_plant  # 如果下方没有植物，可以跳跃
+                    else:
+                        return True  # 如果前面植物已经在最底层，可以跳跃
         
         return False
     
     def apply_gravity(self, zombie):
-        """对僵尸应用重力"""
+        """对僵尸应用简化的重力系统"""
         grid_x, grid_y = self.get_zombie_grid_pos(zombie)
         
-        # 检查僵尸脚下是否有支撑
+        # 检查僵尸是否有支撑
         has_support = False
         
-        # 检查是否在地面（最底层）
-        if grid_y >= GRID_HEIGHT - 1:
+        # 检查是否在重力方向的边缘
+        if is_edge_position(grid_x, grid_y, self.gravity_direction):
             has_support = True
         else:
-            # 检查脚下是否有植物
-            foot_grid_y = grid_y + 1
-            if foot_grid_y < GRID_HEIGHT and grid_x >= 0 and grid_x < GRID_WIDTH:
-                has_support = self.grid[foot_grid_y][grid_x] != 0
+            # 检查支撑位置是否有植物
+            support_x, support_y = get_support_position(grid_x, grid_y, self.gravity_direction)
+            if is_valid_grid_position(support_x, support_y) and grid_x >= 0 and grid_x < GRID_WIDTH:
+                has_support = self.grid[support_y][support_x] != 0
         
-        # 总是应用重力（除非在地面且有支撑）
-        if not has_support or zombie.velocity_y < 0:  # 如果没有支撑或者正在向上移动
-            zombie.velocity_y += 0.15  # 重力加速度（减小重力，让下落更慢）
-            zombie.on_ground = False
+        # 应用重力（简化为上下两个方向）
+        gravity_strength = self.gravity_strength * self.gravity_direction
+        
+        if self.gravity_direction > 0:  # 向下重力
+            if not has_support or zombie.velocity_y < 0:
+                zombie.velocity_y += abs(gravity_strength)
+                zombie.on_ground = False
+            else:
+                if zombie.velocity_y > 0:
+                    zombie.velocity_y = 0
+                    zombie.on_ground = True
+        else:  # 向上重力
+            if not has_support or zombie.velocity_y > 0:
+                zombie.velocity_y -= abs(gravity_strength)
+                zombie.on_ground = False
+            else:
+                if zombie.velocity_y < 0:
+                    zombie.velocity_y = 0
+                    zombie.on_ground = True
+        
+        # 应用移动并检查边界
+        new_y = zombie.y + zombie.velocity_y
+        if new_y >= GRID_START_Y and new_y <= GRID_START_Y + GRID_HEIGHT * CELL_SIZE:
+            zombie.y = new_y
         else:
-            # 只有当僵尸正在下落且有支撑时才停止
-            if zombie.velocity_y > 0:
-                zombie.velocity_y = 0
-                zombie.on_ground = True
-                # 调整Y位置到网格中心
-                zombie.y = GRID_START_Y + grid_y * CELL_SIZE + CELL_SIZE // 2
-                zombie.grid_y = grid_y
+            zombie.velocity_y = 0
+            zombie.on_ground = True
+            # 限制在边界内
+            zombie.y = max(GRID_START_Y, min(zombie.y, GRID_START_Y + GRID_HEIGHT * CELL_SIZE))
         
-        # 应用垂直移动
-        zombie.y += zombie.velocity_y
-        
-        # 更新网格Y坐标
-        new_grid_y = int((zombie.y - GRID_START_Y) // CELL_SIZE)
-        if new_grid_y != zombie.grid_y:
-            zombie.grid_y = new_grid_y
+        # 平滑更新网格位置
+        new_grid_x = max(0, min(GRID_WIDTH - 1, int((zombie.x - GRID_START_X) // CELL_SIZE)))
+        new_grid_y = max(0, min(GRID_HEIGHT - 1, int((zombie.y - GRID_START_Y) // CELL_SIZE)))
+        zombie.grid_y = new_grid_y
 
     def update_zombies(self):
         """更新僵尸状态"""
@@ -173,18 +377,24 @@ class Game:
             # 应用重力
             self.apply_gravity(zombie)
             
-            # 检查是否可以跳跃（只有在地面且不在跳跃状态时）
+            # 处理跳跃逻辑（现在支持上下两个重力方向）
             if zombie.on_ground and not zombie.jumping and self.can_zombie_jump(zombie):
-                zombie.velocity_y = -4  # 向上跳跃的初速度（降低跳跃力度）
+                # 根据重力方向设置跳跃速度
+                if self.gravity_direction > 0:  # 向下重力，向上跳
+                    zombie.velocity_y = -4
+                else:  # 向上重力，向下跳
+                    zombie.velocity_y = 4
                 zombie.jumping = True
                 zombie.on_ground = False
                 zombie.eating = False  # 跳跃时停止吃植物
             
-            # 如果僵尸正在跳跃且开始下落，结束跳跃状态
-            if zombie.jumping and zombie.velocity_y > 0:
-                zombie.jumping = False
+            # 如果僵尸正在跳跃且开始朝重力方向移动，结束跳跃状态
+            if zombie.jumping:
+                if (self.gravity_direction > 0 and zombie.velocity_y > 0) or \
+                   (self.gravity_direction < 0 and zombie.velocity_y < 0):
+                    zombie.jumping = False
             
-            # 僵尸水平移动和吃植物逻辑
+            # 僵尸水平移动和吃植物逻辑（在任何重力方向下都有效）
             grid_x, grid_y = self.get_zombie_grid_pos(zombie)
             can_move_forward = True
             
@@ -226,7 +436,7 @@ class Game:
             if can_move_forward and not zombie.eating:
                 zombie.move_left(zombie.speed)  # 使用平滑移动方法
             
-            # 检查僵尸是否到达左侧边界（游戏结束）
+            # 检查僵尸是否到达边界（游戏结束条件）
             if zombie.x < GRID_START_X:
                 self.game_over = True
 
@@ -325,6 +535,12 @@ class Game:
                     if self.place_plant(self.selected_plant, self.cursor_x, self.cursor_y):
                         self.selected_plant = None
                         self.keyboard_mode = False
+                
+                # WASD键切换重力方向（只保留W和S）
+                elif event.key == pygame.K_w:
+                    self.change_gravity(GRAVITY_UP)
+                elif event.key == pygame.K_s:
+                    self.change_gravity(GRAVITY_DOWN)
             
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 if event.button == 1:  # 左键点击
@@ -387,6 +603,9 @@ class Game:
         
         # 绘制网格中的植物
         self.draw_plants()
+        
+        # 绘制掉落中的植物
+        self.draw_falling_plants()
         
         # 绘制键盘模式光标
         if self.keyboard_mode:
@@ -500,6 +719,71 @@ class Game:
                                                     bar_width, 4)
                         pygame.draw.rect(self.screen, GREEN, health_bar_rect)
 
+    def draw_falling_plants(self):
+        """绘制掉落中的植物"""
+        for plant in self.falling_plants:
+            plant_type = plant['plant_type']
+            color = PLANT_COLORS[plant_type]
+            
+            # 计算植物血量颜色
+            health_ratio = plant['health'] / self.plant_max_health[plant_type]
+            if health_ratio < 1.0:
+                color = tuple(int(c * (0.3 + 0.7 * health_ratio)) for c in color)
+            
+            # 绘制植物主体
+            center_x = int(plant['current_x'])
+            center_y = int(plant['current_y'])
+            
+            # 创建植物矩形
+            size = CELL_SIZE - 6
+            rect = pygame.Rect(center_x - size//2, center_y - size//2, size, size)
+            
+            # 添加掉落时的轻微旋转效果（更平滑）
+            rotation_angle = plant['progress'] * 180 * 0.3  # 减少旋转幅度
+            
+            # 绘制植物阴影（掉落时的深度感）
+            shadow_offset = 3
+            shadow_rect = pygame.Rect(rect.x + shadow_offset, rect.y + shadow_offset, rect.width, rect.height)
+            shadow_color = tuple(max(0, c - 50) for c in color)
+            pygame.draw.rect(self.screen, shadow_color, shadow_rect, border_radius=8)
+            
+            # 绘制植物主体
+            pygame.draw.rect(self.screen, color, rect, border_radius=8)
+            pygame.draw.rect(self.screen, DARK_GRAY, rect, 2, border_radius=8)
+            
+            # 绘制植物特征标识
+            if plant_type == PEASHOOTER:
+                # 绘制射击口
+                pygame.draw.circle(self.screen, DARK_GREEN, 
+                                 (center_x + 8, center_y), 4)
+            elif plant_type == SUNFLOWER:
+                # 绘制太阳符号（带旋转）
+                for i in range(8):
+                    angle = i * math.pi / 4 + rotation_angle * math.pi / 180
+                    end_x = center_x + 8 * math.cos(angle)
+                    end_y = center_y + 8 * math.sin(angle)
+                    pygame.draw.line(self.screen, ORANGE, 
+                                   (center_x, center_y), (end_x, end_y), 2)
+            elif plant_type == WALNUT:
+                # 绘制坚硬外壳纹理
+                pygame.draw.rect(self.screen, DARK_GRAY,
+                               (center_x - 6, center_y - 6, 12, 12), 2)
+                               
+            # 绘制运动轨迹（虚线效果）
+            if plant['progress'] > 0.1:  # 开始掉落后才显示轨迹
+                trail_start_x = plant['start_x'] if 'start_x' in plant else center_x
+                trail_start_y = plant['start_y'] if 'start_y' in plant else center_y
+                
+                # 绘制虚线轨迹
+                distance = math.sqrt((center_x - trail_start_x)**2 + (center_y - trail_start_y)**2)
+                if distance > 10:  # 只有距离足够远才显示轨迹
+                    steps = int(distance // 10)
+                    for i in range(0, steps, 2):  # 每隔一个点绘制，形成虚线效果
+                        t = i / steps
+                        trail_x = trail_start_x + (center_x - trail_start_x) * t
+                        trail_y = trail_start_y + (center_y - trail_start_y) * t
+                        pygame.draw.circle(self.screen, LIGHT_GRAY, (int(trail_x), int(trail_y)), 2)
+
     def draw_cursor(self):
         """绘制键盘模式光标"""
         if self.keyboard_mode:
@@ -554,7 +838,7 @@ class Game:
     def draw_game_info(self):
         """绘制游戏信息"""
         # 绘制信息背景
-        info_rect = pygame.Rect(15, 260, 120, 80)
+        info_rect = pygame.Rect(15, 260, 120, 120)
         pygame.draw.rect(self.screen, WHITE, info_rect, border_radius=10)
         pygame.draw.rect(self.screen, DARK_GRAY, info_rect, 2, border_radius=10)
         
@@ -565,6 +849,14 @@ class Game:
         # 显示分数
         score_text = self.font_medium.render(f"Score: {self.score}", True, BLACK)
         self.screen.blit(score_text, (25, 300))
+        
+        # 显示重力方向
+        gravity_names = {
+            GRAVITY_DOWN: "Down",
+            GRAVITY_UP: "Up"
+        }
+        gravity_text = self.font_small.render(f"Gravity: {gravity_names[self.gravity_direction]}", True, PURPLE)
+        self.screen.blit(gravity_text, (25, 330))
 
     def draw_dragging_plant(self):
         """绘制正在拖拽的植物"""
@@ -626,7 +918,7 @@ class Game:
 
     def draw_controls_help(self):
         """绘制控制说明"""
-        help_rect = pygame.Rect(15, 350, 160, 120)
+        help_rect = pygame.Rect(15, 350, 160, 160)
         pygame.draw.rect(self.screen, WHITE, help_rect, border_radius=10)
         pygame.draw.rect(self.screen, DARK_GRAY, help_rect, 2, border_radius=10)
         
@@ -638,6 +930,7 @@ class Game:
             "Arrow keys - Move cursor", 
             "Enter - Plant",
             "ESC - Cancel",
+            "W/S - Gravity",
             "R - Restart"
         ]
         
@@ -711,6 +1004,7 @@ class Game:
             # 更新游戏对象
             self.update_zombies()  # 更新僵尸
             self.update_bullets()  # 更新子弹
+            self.update_falling_plants()  # 更新掉落植物动画
             
             # 绘制游戏画面
             self.draw()
