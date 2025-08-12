@@ -112,6 +112,10 @@ class Zombie(Entity):
         self.eating = False
         self.eat_timer = 0
 
+    def move_left(self, speed: float):
+        """向左移动"""
+        self.x -= speed
+
     def update(self, dt: float, game=None):  # type: ignore[override]
         # 不在这里实现移动逻辑，仍由 Game.update_zombies 管理
         super().update(dt, game)

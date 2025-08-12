@@ -424,6 +424,33 @@ class Game:
             if can_move_forward and not zombie.eating:
                 zombie.move_left(zombie.speed)  # 使用平滑移动方法
             
+            # 处理僵尸之间的碰撞推挤效果
+            for other_zombie in self.zombies:
+                if other_zombie is not zombie:
+                    # 计算两个僵尸之间的距离
+                    dx = zombie.x - other_zombie.x
+                    dy = zombie.y - other_zombie.y
+                    distance = (dx**2 + dy**2)**0.5
+                    
+                    # 如果距离太近，进行推挤
+                    min_distance = 25  # 僵尸之间的最小距离
+                    if distance < min_distance and distance > 0:
+                        # 计算推挤力的方向（单位向量）
+                        push_x = dx / distance
+                        push_y = dy / distance
+                        
+                        # 计算需要推开的距离
+                        overlap = min_distance - distance
+                        push_strength = overlap * 0.3  # 推挤强度
+                        
+                        # 对当前僵尸施加推力
+                        zombie.x += push_x * push_strength * 0.5
+                        zombie.y += push_y * push_strength * 0.5
+                        
+                        # 对另一个僵尸施加相反的推力
+                        other_zombie.x -= push_x * push_strength * 0.5
+                        other_zombie.y -= push_y * push_strength * 0.5
+            
             # 检查僵尸是否到达边界（游戏结束条件）
             if zombie.x < GRID_START_X:
                 self.game_over = True
@@ -994,11 +1021,17 @@ class Game:
             
             # 根据分数调整僵尸生成频率（分数越高，生成越频繁）
             if self.zombie_spawn_timer >= self.next_zombie_spawn:
-                self.spawn_zombie()
+                # 计算当前应该生成的僵尸数量（最多5个）
+                max_spawn = min(5, 1 + self.score // 2)  # 每2分增加1个，最多5个
+                spawn_count = random.randint(1, max_spawn)
+                
+                for _ in range(spawn_count):
+                    self.spawn_zombie()
+                
                 self.zombie_spawn_timer = 0
-                # 基础间隔减去分数奖励，但最小间隔为60帧（1秒）
-                base_min = max(1, 200 - self.score * 20)  # 每5分减少5帧
-                base_max = max(120, 300 - self.score * 20)  # 每5分减少5帧
+                # 基础间隔减去分数奖励，但最小间隔为12帧（1/5秒），难度递增更快
+                base_min = max(12, 180 - self.score * 10)  # 每分减少10帧
+                base_max = max(24, 240 - self.score * 10)  # 每分减少10帧
                 self.next_zombie_spawn = random.randint(base_min, base_max)
             
             # 每1秒发射子弹（60帧 = 1秒）
