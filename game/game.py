@@ -5,138 +5,129 @@ import math
 from .constants import *
 from .entities import Zombie, Bullet
 from .utils import get_grid_pos, get_support_position, is_valid_grid_position, is_edge_position
+from .font_loader import load_chinese_font
 
 class Game:
     def __init__(self):
         """游戏初始化"""
-        # 初始化pygame
+        # 初始化 pygame
         pygame.init()
-        
-        # 创建游戏窗口
+
+        # 创建窗口
         self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
         pygame.display.set_caption("Plants vs Zombies - Tower Defense")
         self.clock = pygame.time.Clock()
-        
-        # 初始化字体
-        self.font_small = pygame.font.Font(None, 24)
-        self.font_medium = pygame.font.Font(None, 36)
-        self.font_large = pygame.font.Font(None, 48)
-        self.font_title = pygame.font.Font(None, 72)
-        
-        # 游戏状态变量
-        self.grid = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]  # 二维数组表示网格，0表示空，数字表示植物类型
-        self.plant_health = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]  # 植物血量数组
-        self.sun_points = 150      # 阳光点数，用于购买植物
-        self.selected_plant = None # 当前选中的植物类型
-        self.dragging = False      # 是否正在拖拽植物
-        self.drag_pos = (0, 0)     # 拖拽时的鼠标位置
-        self.game_over = False     # 游戏是否结束
-        self.score = 0             # 分数（击败的僵尸数量）
-        
-        # 键盘控制相关
-        self.cursor_x = 0          # 光标在网格中的X位置
-        self.cursor_y = 0          # 光标在网格中的Y位置
-        self.keyboard_mode = False # 是否启用键盘控制模式
-        
-        # 僵尸列表
+
+        # 中文字体（若找不到则回退默认）
+        self.font_small = load_chinese_font(24)
+        self.font_medium = load_chinese_font(36)
+        self.font_large = load_chinese_font(48)
+        self.font_title = load_chinese_font(72)
+
+        # 游戏状态
+        self.grid = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
+        self.plant_health = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
+        self.sun_points = 150
+        self.selected_plant = None
+        self.dragging = False
+        self.drag_pos = (0, 0)
+        self.game_over = False
+        self.score = 0
+
+        # 键盘控制
+        self.cursor_x = 0
+        self.cursor_y = 0
+        self.keyboard_mode = False
+
+        # 僵尸/子弹
         self.zombies = []
-        self.zombie_spawn_timer = 0  # 僵尸生成计时器
-        self.next_zombie_spawn = random.randint(120, 240)  # 随机生成下一个僵尸的时间（2-4秒）
-        
-        # 子弹列表
+        self.zombie_spawn_timer = 0
+        self.next_zombie_spawn = random.randint(120, 240)
         self.bullets = []
-        self.bullet_timer = 0  # 子弹发射计时器
-        
-        # 改进植物卡片界面布局
+        self.bullet_timer = 0
+
+        # 植物卡片布局
         self.card_rects = {
-            PEASHOOTER: pygame.Rect(15, 15, 100, 70),    # 豌豆射手卡片位置
-            SUNFLOWER: pygame.Rect(15, 95, 100, 70),     # 向日葵卡片位置
-            WALNUT: pygame.Rect(15, 175, 100, 70)        # 坚果卡片位置
+            PEASHOOTER: pygame.Rect(15, 15, 100, 70),
+            SUNFLOWER: pygame.Rect(15, 95, 100, 70),
+            WALNUT: pygame.Rect(15, 175, 100, 70)
         }
 
-        # 植物血量设置
+        # 植物血量
         self.plant_max_health = {PEASHOOTER: 100, SUNFLOWER: 100, WALNUT: 300}
-        
-        # 重力系统
-        self.gravity_direction = GRAVITY_DOWN  # 默认向下重力
-        self.gravity_strength = 0.15  # 重力强度
-        
-        # 植物动画系统
-        self.falling_plants = []  # 正在掉落的植物列表 [(x, y, target_x, target_y, plant_type, health, progress)]
-        self.plant_fall_speed = 0.03  # 植物掉落速度（更慢让动画更平滑）
-        
-    def change_gravity(self, new_direction):
-        """改变重力方向"""
-        if new_direction != self.gravity_direction:
-            self.gravity_direction = new_direction
-            self.apply_gravity_to_all_plants()
-            # 重置所有僵尸的物理状态
-            for zombie in self.zombies:
-                zombie.on_ground = False
-                
-    def apply_gravity_to_all_plants(self):
-        """对所有植物应用重力"""
-        # 清空之前的掉落动画
+
+        # 重力
+        self.gravity_direction = GRAVITY_DOWN
+        self.gravity_strength = 0.15
+        self.gravity_change_timer = 0
+        self.next_gravity_change = random.randint(600, 1800)
+        self.gravity_banner_timer = 0
+        self.gravity_banner_duration = 120
+
+        # 植物动画
         self.falling_plants = []
-        
-        # 创建临时网格来计算新位置，避免冲突
+        self.plant_fall_speed = 0.03
+
+    def apply_gravity_to_all_plants(self):
+        """对所有植物应用重力重新结算位置并生成动画"""
+        self.falling_plants = []
         temp_grid = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
         temp_health = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
-        
-        # 收集所有植物信息
+
         plants = []
         for y in range(GRID_HEIGHT):
             for x in range(GRID_WIDTH):
                 if self.grid[y][x] != 0:
                     plants.append((x, y, self.grid[y][x], self.plant_health[y][x]))
-        
+
         # 清空原网格
         self.grid = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
         self.plant_health = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
-        
-        # 按重力方向排序植物，让先落地的植物先处理
-        if self.gravity_direction > 0:  # 向下重力
-            plants.sort(key=lambda p: -p[1])  # 从下往上处理
-        else:  # 向上重力
-            plants.sort(key=lambda p: p[1])   # 从上往下处理
-        
-        # 让每个植物找到落地位置
-        for original_x, original_y, plant_type, health in plants:
-            new_x, new_y = self.find_landing_position_with_temp_grid(original_x, original_y, temp_grid)
-            
-            if is_valid_grid_position(new_x, new_y):
-                # 如果位置发生变化，添加到掉落动画
-                if new_x != original_x or new_y != original_y:
-                    start_pixel_x = GRID_START_X + original_x * CELL_SIZE + CELL_SIZE // 2
-                    start_pixel_y = GRID_START_Y + original_y * CELL_SIZE + CELL_SIZE // 2
-                    target_pixel_x = GRID_START_X + new_x * CELL_SIZE + CELL_SIZE // 2
-                    target_pixel_y = GRID_START_Y + new_y * CELL_SIZE + CELL_SIZE // 2
-                    
+
+        # 排序
+        if self.gravity_direction > 0:  # 向下
+            plants.sort(key=lambda p: -p[1])
+        else:  # 向上
+            plants.sort(key=lambda p: p[1])
+
+        for ox, oy, ptype, health in plants:
+            nx, ny = self.find_landing_position_with_temp_grid(ox, oy, temp_grid)
+            if is_valid_grid_position(nx, ny):
+                if nx != ox or ny != oy:
+                    start_px_x = GRID_START_X + ox * CELL_SIZE + CELL_SIZE // 2
+                    start_px_y = GRID_START_Y + oy * CELL_SIZE + CELL_SIZE // 2
+                    target_px_x = GRID_START_X + nx * CELL_SIZE + CELL_SIZE // 2
+                    target_px_y = GRID_START_Y + ny * CELL_SIZE + CELL_SIZE // 2
                     self.falling_plants.append({
-                        'current_x': start_pixel_x,
-                        'current_y': start_pixel_y,
-                        'target_x': target_pixel_x,
-                        'target_y': target_pixel_y,
-                        'grid_x': new_x,
-                        'grid_y': new_y,
-                        'plant_type': plant_type,
+                        'current_x': start_px_x,
+                        'current_y': start_px_y,
+                        'target_x': target_px_x,
+                        'target_y': target_px_y,
+                        'grid_x': nx,
+                        'grid_y': ny,
+                        'plant_type': ptype,
                         'health': health,
                         'progress': 0.0
                     })
-                
-                # 在临时网格中标记位置
-                temp_grid[new_y][new_x] = plant_type
-                temp_health[new_y][new_x] = health
-        
-        # 将临时网格复制回主网格（只处理没有动画的植物）
+                temp_grid[ny][nx] = ptype
+                temp_health[ny][nx] = health
+
         for y in range(GRID_HEIGHT):
             for x in range(GRID_WIDTH):
                 if temp_grid[y][x] != 0:
-                    # 检查这个位置是否有掉落动画
-                    has_animation = any(p['grid_x'] == x and p['grid_y'] == y for p in self.falling_plants)
-                    if not has_animation:
+                    has_anim = any(p['grid_x'] == x and p['grid_y'] == y for p in self.falling_plants)
+                    if not has_anim:
                         self.grid[y][x] = temp_grid[y][x]
                         self.plant_health[y][x] = temp_health[y][x]
+
+    def change_gravity(self, new_direction: int):
+        """切换重力方向并重新安置植物/重置僵尸状态"""
+        if new_direction == self.gravity_direction:
+            return
+        self.gravity_direction = new_direction
+        self.apply_gravity_to_all_plants()
+        for z in self.zombies:
+            z.on_ground = False
                 
     def has_support(self, grid_x, grid_y):
         """检查植物是否有支撑"""
@@ -276,8 +267,14 @@ class Game:
     
     def get_zombie_grid_pos(self, zombie):
         """获取僵尸在网格中的位置"""
+        # 逻辑 Y 位置：忽略血条占用的上方 28 像素，避免血条参与与植物/支撑判定
+        logical_y = zombie.y
+        if self.gravity_direction < 0:  # 向上重力时血条在运动方向前端，向下偏移一点
+            logical_y += 14  # 取血条高度的一半补偿
+        else:  # 向下重力，血条在上方，向上偏移
+            logical_y -= 14
         grid_x = int((zombie.x - GRID_START_X) // CELL_SIZE)
-        grid_y = int((zombie.y - GRID_START_Y) // CELL_SIZE)
+        grid_y = int((logical_y - GRID_START_Y) // CELL_SIZE)
         return grid_x, grid_y
     
     def can_zombie_jump(self, zombie):
@@ -528,10 +525,9 @@ class Game:
                         self.keyboard_mode = False
                 
                 # WASD键切换重力方向（只保留W和S）
-                elif event.key == pygame.K_w:
-                    self.change_gravity(GRAVITY_UP)
-                elif event.key == pygame.K_s:
-                    self.change_gravity(GRAVITY_DOWN)
+                # 玩家重力控制已禁用 -> 不再响应 W / S
+                elif event.key in (pygame.K_w, pygame.K_s):
+                    pass
             
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 if event.button == 1:  # 左键点击
@@ -620,6 +616,19 @@ class Game:
         
         # 绘制控制说明
         self.draw_controls_help()
+
+        # 顶部大号重力切换标语（在网格上方居中）
+        if self.gravity_banner_timer > 0:
+            banner_text = "Gravity Changed!!!"
+            banner_surface = self.font_title.render(banner_text, True, WHITE)
+            center_x = GRID_START_X + (GRID_WIDTH * CELL_SIZE) // 2
+            center_y = max(40, GRID_START_Y - 50)
+            rect = banner_surface.get_rect(center=(center_x, center_y))
+            pad_x, pad_y = 32, 14
+            bg = pygame.Surface((rect.width + pad_x*2, rect.height + pad_y*2), pygame.SRCALPHA)
+            bg.fill((200, 0, 0, 170))
+            self.screen.blit(bg, (rect.x - pad_x, rect.y - pad_y))
+            self.screen.blit(banner_surface, rect)
         
         pygame.display.flip()  # 更新显示
 
@@ -921,7 +930,6 @@ class Game:
             "Arrow keys - Move cursor", 
             "Enter - Plant",
             "ESC - Cancel",
-            "W/S - Gravity",
             "R - Restart"
         ]
         
@@ -972,6 +980,17 @@ class Game:
             self.zombie_spawn_timer += 1
             self.bullet_timer += 1
             sun_timer += 1
+            self.gravity_change_timer += 1
+            if self.gravity_banner_timer > 0:
+                self.gravity_banner_timer -= 1
+
+            # 自动随机切换重力方向
+            if self.gravity_change_timer >= self.next_gravity_change:
+                new_dir = GRAVITY_UP if self.gravity_direction == GRAVITY_DOWN else GRAVITY_DOWN
+                self.change_gravity(new_dir)
+                self.gravity_change_timer = 0
+                self.next_gravity_change = random.randint(600, 1800)
+                self.gravity_banner_timer = self.gravity_banner_duration
             
             # 根据分数调整僵尸生成频率（分数越高，生成越频繁）
             if self.zombie_spawn_timer >= self.next_zombie_spawn:
@@ -1003,4 +1022,3 @@ class Game:
         
         # 游戏结束，退出pygame
         pygame.quit()
-        sys.exit()
