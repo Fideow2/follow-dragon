@@ -8,22 +8,43 @@ GRID_START_X = 200   # 网格起始X坐标
 GRID_START_Y = 100   # 网格起始Y坐标
 
 # 颜色定义
-WHITE = (255, 255, 255)    # 白色
-BLACK = (0, 0, 0)          # 黑色
-GREEN = (0, 255, 0)        # 绿色 - 豌豆射手
-YELLOW = (255, 255, 0)     # 黄色 - 向日葵
-BROWN = (139, 69, 19)      # 棕色 - 坚果
-RED = (255, 0, 0)          # 红色 - 僵尸
-BLUE = (0, 0, 255)         # 蓝色 - 子弹
-GRAY = (128, 128, 128)     # 灰色 - 网格线
+WHITE = (255, 255, 255)       # 白色
+BLACK = (0, 0, 0)             # 黑色
+GREEN = (34, 139, 34)         # 森林绿 - 豌豆射手
+YELLOW = (255, 215, 0)        # 金黄色 - 向日葵
+BROWN = (160, 82, 45)         # 马鞍棕 - 坚果
+RED = (220, 20, 60)           # 深红色 - 僵尸
+BLUE = (30, 144, 255)         # 道奇蓝 - 子弹
+GRAY = (128, 128, 128)        # 灰色 - 网格线
 LIGHT_GRAY = (200, 200, 200)  # 浅灰色
+DARK_GREEN = (0, 100, 0)      # 深绿色
+LIGHT_GREEN = (144, 238, 144) # 浅绿色
+ORANGE = (255, 165, 0)        # 橙色
+PURPLE = (138, 43, 226)       # 紫色
+DARK_GRAY = (64, 64, 64)      # 深灰色
+LIGHT_BLUE = (173, 216, 230)  # 浅蓝色
 
 # 植物类型常量
 PEASHOOTER = 1  # 豌豆射手
 SUNFLOWER = 2   # 向日葵
 WALNUT = 3      # 坚果
 
+# 植物名称
+PLANT_NAMES = {
+    PEASHOOTER: "Peashooter", 
+    SUNFLOWER: "Sunflower", 
+    WALNUT: "Walnut"
+}
+
 # 植物价格表
 PLANT_COSTS = {PEASHOOTER: 100, SUNFLOWER: 50, WALNUT: 50}
+
 # 植物颜色表
 PLANT_COLORS = {PEASHOOTER: GREEN, SUNFLOWER: YELLOW, WALNUT: BROWN}
+
+# 植物选择快捷键
+PLANT_HOTKEYS = {
+    1: PEASHOOTER,
+    2: SUNFLOWER, 
+    3: WALNUT
+}

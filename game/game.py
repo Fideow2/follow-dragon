@@ -1,6 +1,7 @@
 import pygame
 import sys
 import random
+import math
 from .constants import *
 from .entities import Zombie, Bullet
 from .utils import get_grid_pos
@@ -13,8 +14,14 @@ class Game:
         
         # 创建游戏窗口
         self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
-        pygame.display.set_caption("Tower Defense")
+        pygame.display.set_caption("Plants vs Zombies - Tower Defense")
         self.clock = pygame.time.Clock()
+        
+        # 初始化字体
+        self.font_small = pygame.font.Font(None, 24)
+        self.font_medium = pygame.font.Font(None, 36)
+        self.font_large = pygame.font.Font(None, 48)
+        self.font_title = pygame.font.Font(None, 72)
         
         # 游戏状态变量
         self.grid = [[0 for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]  # 二维数组表示网格，0表示空，数字表示植物类型
@@ -26,6 +33,11 @@ class Game:
         self.game_over = False     # 游戏是否结束
         self.score = 0             # 分数（击败的僵尸数量）
         
+        # 键盘控制相关
+        self.cursor_x = 0          # 光标在网格中的X位置
+        self.cursor_y = 0          # 光标在网格中的Y位置
+        self.keyboard_mode = False # 是否启用键盘控制模式
+        
         # 僵尸列表
         self.zombies = []
         self.zombie_spawn_timer = 0  # 僵尸生成计时器
@@ -35,11 +47,11 @@ class Game:
         self.bullets = []
         self.bullet_timer = 0  # 子弹发射计时器
         
-        # 植物卡片在屏幕上的位置
+        # 改进植物卡片界面布局
         self.card_rects = {
-            PEASHOOTER: pygame.Rect(10, 10, 80, 60),    # 豌豆射手卡片位置
-            SUNFLOWER: pygame.Rect(10, 80, 80, 60),     # 向日葵卡片位置
-            WALNUT: pygame.Rect(10, 150, 80, 60)        # 坚果卡片位置
+            PEASHOOTER: pygame.Rect(15, 15, 100, 70),    # 豌豆射手卡片位置
+            SUNFLOWER: pygame.Rect(15, 95, 100, 70),     # 向日葵卡片位置
+            WALNUT: pygame.Rect(15, 175, 100, 70)        # 坚果卡片位置
         }
 
         # 植物血量设置
@@ -155,6 +167,9 @@ class Game:
     def update_zombies(self):
         """更新僵尸状态"""
         for zombie in self.zombies[:]:  # 使用切片复制避免迭代时修改列表
+            # 更新僵尸动画和物理
+            zombie.update(1.0/60.0, self)  # 传入dt时间增量
+            
             # 应用重力
             self.apply_gravity(zombie)
             
@@ -207,9 +222,9 @@ class Game:
                 zombie.eating = False
                 zombie.eat_timer = 0
             
-            # 如果可以前进且不在吃植物，则移动
+            # 如果可以前进且不在吃植物，则移动（使用平滑移动）
             if can_move_forward and not zombie.eating:
-                zombie.x -= zombie.speed  # 僵尸向左移动
+                zombie.move_left(zombie.speed)  # 使用平滑移动方法
             
             # 检查僵尸是否到达左侧边界（游戏结束）
             if zombie.x < GRID_START_X:
@@ -274,6 +289,43 @@ class Game:
                         self.__init__()  # 重新初始化游戏
                 return True
             
+            elif event.type == pygame.KEYDOWN:
+                # 数字键1,2,3选择植物
+                if event.key == pygame.K_1:
+                    if self.sun_points >= PLANT_COSTS[PEASHOOTER]:
+                        self.selected_plant = PEASHOOTER
+                        self.keyboard_mode = True
+                elif event.key == pygame.K_2:
+                    if self.sun_points >= PLANT_COSTS[SUNFLOWER]:
+                        self.selected_plant = SUNFLOWER
+                        self.keyboard_mode = True
+                elif event.key == pygame.K_3:
+                    if self.sun_points >= PLANT_COSTS[WALNUT]:
+                        self.selected_plant = WALNUT
+                        self.keyboard_mode = True
+                
+                # ESC键取消选择
+                elif event.key == pygame.K_ESCAPE:
+                    self.selected_plant = None
+                    self.keyboard_mode = False
+                    self.dragging = False
+                
+                # 方向键移动光标
+                elif event.key == pygame.K_LEFT and self.keyboard_mode:
+                    self.cursor_x = max(0, self.cursor_x - 1)
+                elif event.key == pygame.K_RIGHT and self.keyboard_mode:
+                    self.cursor_x = min(GRID_WIDTH - 1, self.cursor_x + 1)
+                elif event.key == pygame.K_UP and self.keyboard_mode:
+                    self.cursor_y = max(0, self.cursor_y - 1)
+                elif event.key == pygame.K_DOWN and self.keyboard_mode:
+                    self.cursor_y = min(GRID_HEIGHT - 1, self.cursor_y + 1)
+                
+                # Enter键种植植物
+                elif event.key == pygame.K_RETURN and self.keyboard_mode and self.selected_plant:
+                    if self.place_plant(self.selected_plant, self.cursor_x, self.cursor_y):
+                        self.selected_plant = None
+                        self.keyboard_mode = False
+            
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 if event.button == 1:  # 左键点击
                     mouse_pos = pygame.mouse.get_pos()
@@ -285,6 +337,7 @@ class Game:
                                 self.selected_plant = plant_type
                                 self.dragging = True
                                 self.drag_pos = mouse_pos
+                                self.keyboard_mode = False  # 切换到鼠标模式
                             break
                     else:
                         # 如果没有点击卡片，检查是否点击了网格
@@ -294,6 +347,7 @@ class Game:
                             if self.place_plant(self.selected_plant, grid_x, grid_y):
                                 self.selected_plant = None
                                 self.dragging = False
+                                self.keyboard_mode = False
             
             elif event.type == pygame.MOUSEBUTTONUP:
                 if event.button == 1 and self.dragging:  # 松开左键且正在拖拽
@@ -306,51 +360,93 @@ class Game:
                     # 结束拖拽状态
                     self.selected_plant = None
                     self.dragging = False
+                    self.keyboard_mode = False
             
             elif event.type == pygame.MOUSEMOTION:
                 if self.dragging:  # 如果正在拖拽，更新拖拽位置
                     self.drag_pos = pygame.mouse.get_pos()
+                    self.keyboard_mode = False  # 鼠标移动时切换到鼠标模式
         
         return True
     
     def draw(self):
         """绘制游戏画面"""
-        self.screen.fill(WHITE)  # 填充白色背景
+        # 绘制渐变背景
+        self.draw_gradient_background()
         
         # 如果游戏结束，显示游戏结束界面
         if self.game_over:
-            font_large = pygame.font.Font(None, 72)
-            font_medium = pygame.font.Font(None, 36)
-            
-            game_over_text = font_large.render("GAME OVER", True, RED)
-            score_text = font_medium.render(f"Final Score: {self.score}", True, BLACK)
-            restart_text = font_medium.render("Press R to Restart", True, BLACK)
-            
-            # 居中显示文本
-            self.screen.blit(game_over_text, 
-                           (WINDOW_WIDTH // 2 - game_over_text.get_width() // 2, 200))
-            self.screen.blit(score_text, 
-                           (WINDOW_WIDTH // 2 - score_text.get_width() // 2, 300))
-            self.screen.blit(restart_text, 
-                           (WINDOW_WIDTH // 2 - restart_text.get_width() // 2, 350))
-            
-            pygame.display.flip()
+            self.draw_game_over_screen()
             return
         
-        # 绘制网格线
+        # 绘制网格背景
+        self.draw_grid_background()
+        
+        # 绘制网格线（更细的线条）
+        self.draw_grid_lines()
+        
+        # 绘制网格中的植物
+        self.draw_plants()
+        
+        # 绘制键盘模式光标
+        if self.keyboard_mode:
+            self.draw_cursor()
+        
+        # 绘制植物卡片界面
+        self.draw_plant_cards()
+        
+        # 显示游戏信息
+        self.draw_game_info()
+        
+        # 绘制正在拖拽的植物
+        if self.dragging and self.selected_plant:
+            self.draw_dragging_plant()
+        
+        # 绘制僵尸
+        self.draw_zombies()
+        
+        # 绘制子弹
+        self.draw_bullets()
+        
+        # 绘制控制说明
+        self.draw_controls_help()
+        
+        pygame.display.flip()  # 更新显示
+
+    def draw_gradient_background(self):
+        """绘制渐变背景"""
+        for y in range(WINDOW_HEIGHT):
+            ratio = y / WINDOW_HEIGHT
+            # 从浅蓝色渐变到白色
+            color_r = int(LIGHT_BLUE[0] + (WHITE[0] - LIGHT_BLUE[0]) * ratio)
+            color_g = int(LIGHT_BLUE[1] + (WHITE[1] - LIGHT_BLUE[1]) * ratio)
+            color_b = int(LIGHT_BLUE[2] + (WHITE[2] - LIGHT_BLUE[2]) * ratio)
+            pygame.draw.line(self.screen, (color_r, color_g, color_b), (0, y), (WINDOW_WIDTH, y))
+
+    def draw_grid_background(self):
+        """绘制网格背景"""
+        grid_rect = pygame.Rect(GRID_START_X, GRID_START_Y, GRID_WIDTH * CELL_SIZE, GRID_HEIGHT * CELL_SIZE)
+        pygame.draw.rect(self.screen, (240, 248, 255), grid_rect)  # 淡蓝色背景
+        pygame.draw.rect(self.screen, DARK_GRAY, grid_rect, 3)  # 深灰色边框
+
+    def draw_grid_lines(self):
+        """绘制网格线"""
         # 绘制水平线
         for y in range(GRID_HEIGHT + 1):
-            pygame.draw.line(self.screen, GRAY, 
-                           (GRID_START_X, GRID_START_Y + y * CELL_SIZE),
-                           (GRID_START_X + GRID_WIDTH * CELL_SIZE, GRID_START_Y + y * CELL_SIZE))
+            line_y = GRID_START_Y + y * CELL_SIZE
+            pygame.draw.line(self.screen, LIGHT_GRAY, 
+                           (GRID_START_X, line_y),
+                           (GRID_START_X + GRID_WIDTH * CELL_SIZE, line_y), 1)
         
         # 绘制垂直线
         for x in range(GRID_WIDTH + 1):
-            pygame.draw.line(self.screen, GRAY,
-                           (GRID_START_X + x * CELL_SIZE, GRID_START_Y),
-                           (GRID_START_X + x * CELL_SIZE, GRID_START_Y + GRID_HEIGHT * CELL_SIZE))
-        
-        # 绘制网格中的植物
+            line_x = GRID_START_X + x * CELL_SIZE
+            pygame.draw.line(self.screen, LIGHT_GRAY,
+                           (line_x, GRID_START_Y),
+                           (line_x, GRID_START_Y + GRID_HEIGHT * CELL_SIZE), 1)
+
+    def draw_plants(self):
+        """绘制植物"""
         for y in range(GRID_HEIGHT):
             for x in range(GRID_WIDTH):
                 if self.grid[y][x] != 0:  # 如果此位置有植物
@@ -363,68 +459,216 @@ class Game:
                         # 血量越少，颜色越暗
                         color = tuple(int(c * (0.3 + 0.7 * health_ratio)) for c in color)
                     
-                    # 在网格内绘制植物方块（留出2像素边距）
-                    rect = pygame.Rect(GRID_START_X + x * CELL_SIZE + 2,
-                                     GRID_START_Y + y * CELL_SIZE + 2,
-                                     CELL_SIZE - 4, CELL_SIZE - 4)
-                    pygame.draw.rect(self.screen, color, rect)
+                    # 绘制植物主体（圆角矩形）
+                    rect = pygame.Rect(GRID_START_X + x * CELL_SIZE + 3,
+                                     GRID_START_Y + y * CELL_SIZE + 3,
+                                     CELL_SIZE - 6, CELL_SIZE - 6)
+                    pygame.draw.rect(self.screen, color, rect, border_radius=8)
+                    pygame.draw.rect(self.screen, DARK_GRAY, rect, 2, border_radius=8)
+                    
+                    # 绘制植物特征标识
+                    center_x = GRID_START_X + x * CELL_SIZE + CELL_SIZE // 2
+                    center_y = GRID_START_Y + y * CELL_SIZE + CELL_SIZE // 2
+                    
+                    if plant_type == PEASHOOTER:
+                        # 绘制射击口
+                        pygame.draw.circle(self.screen, DARK_GREEN, 
+                                         (center_x + 8, center_y), 4)
+                    elif plant_type == SUNFLOWER:
+                        # 绘制太阳符号
+                        for i in range(8):
+                            angle = i * math.pi / 4
+                            end_x = center_x + 8 * math.cos(angle)
+                            end_y = center_y + 8 * math.sin(angle)
+                            pygame.draw.line(self.screen, ORANGE, 
+                                           (center_x, center_y), (end_x, end_y), 2)
+                    elif plant_type == WALNUT:
+                        # 绘制坚硬外壳纹理
+                        pygame.draw.rect(self.screen, DARK_GRAY,
+                                       (center_x - 6, center_y - 6, 12, 12), 2)
                     
                     # 绘制植物血条（如果血量不满）
                     if health_ratio < 1.0:
-                        bar_width = int((CELL_SIZE - 4) * health_ratio)
-                        health_bar_rect = pygame.Rect(GRID_START_X + x * CELL_SIZE + 2,
-                                                    GRID_START_Y + y * CELL_SIZE + 2,
-                                                    bar_width, 3)
+                        bar_bg_rect = pygame.Rect(GRID_START_X + x * CELL_SIZE + 3,
+                                                GRID_START_Y + y * CELL_SIZE + 1,
+                                                CELL_SIZE - 6, 4)
+                        pygame.draw.rect(self.screen, RED, bar_bg_rect)
+                        
+                        bar_width = int((CELL_SIZE - 6) * health_ratio)
+                        health_bar_rect = pygame.Rect(GRID_START_X + x * CELL_SIZE + 3,
+                                                    GRID_START_Y + y * CELL_SIZE + 1,
+                                                    bar_width, 4)
                         pygame.draw.rect(self.screen, GREEN, health_bar_rect)
-        
-        # 绘制植物卡片界面
-        font = pygame.font.Font(None, 24)
+
+    def draw_cursor(self):
+        """绘制键盘模式光标"""
+        if self.keyboard_mode:
+            cursor_rect = pygame.Rect(
+                GRID_START_X + self.cursor_x * CELL_SIZE,
+                GRID_START_Y + self.cursor_y * CELL_SIZE,
+                CELL_SIZE, CELL_SIZE
+            )
+            pygame.draw.rect(self.screen, YELLOW, cursor_rect, 3)
+            
+            # 绘制光标中心点
+            center_x = GRID_START_X + self.cursor_x * CELL_SIZE + CELL_SIZE // 2
+            center_y = GRID_START_Y + self.cursor_y * CELL_SIZE + CELL_SIZE // 2
+            pygame.draw.circle(self.screen, YELLOW, (center_x, center_y), 3)
+
+    def draw_plant_cards(self):
+        """绘制植物卡片界面"""
         for plant_type, rect in self.card_rects.items():
             color = PLANT_COLORS[plant_type]
-            pygame.draw.rect(self.screen, color, rect)      # 填充卡片颜色
-            pygame.draw.rect(self.screen, BLACK, rect, 2)   # 绘制卡片边框
             
-            # 在卡片上显示植物价格
-            cost_text = font.render(str(PLANT_COSTS[plant_type]), True, BLACK)
-            self.screen.blit(cost_text, (rect.x + 5, rect.y + 5))
+            # 检查是否被选中
+            is_selected = (self.selected_plant == plant_type)
+            is_affordable = (self.sun_points >= PLANT_COSTS[plant_type])
+            
+            # 绘制卡片背景
+            if is_selected:
+                # 选中状态：金色边框
+                pygame.draw.rect(self.screen, YELLOW, rect.inflate(6, 6), border_radius=10)
+            
+            # 绘制卡片主体
+            card_color = color if is_affordable else tuple(c // 2 for c in color)  # 阳光不足时变暗
+            pygame.draw.rect(self.screen, card_color, rect, border_radius=8)
+            pygame.draw.rect(self.screen, BLACK, rect, 3, border_radius=8)
+            
+            # 绘制植物名称
+            plant_name = PLANT_NAMES[plant_type]
+            name_surface = self.font_small.render(plant_name, True, BLACK)
+            name_rect = name_surface.get_rect(centerx=rect.centerx, y=rect.y + 5)
+            self.screen.blit(name_surface, name_rect)
+            
+            # 绘制快捷键提示
+            hotkey = str(list(PLANT_HOTKEYS.keys())[list(PLANT_HOTKEYS.values()).index(plant_type)])
+            hotkey_surface = self.font_small.render(f"[{hotkey}]", True, PURPLE)
+            hotkey_rect = hotkey_surface.get_rect(centerx=rect.centerx, y=rect.y + 25)
+            self.screen.blit(hotkey_surface, hotkey_rect)
+            
+            # 绘制价格
+            cost_surface = self.font_medium.render(str(PLANT_COSTS[plant_type]), True, BLACK)
+            cost_rect = cost_surface.get_rect(centerx=rect.centerx, bottom=rect.bottom - 5)
+            self.screen.blit(cost_surface, cost_rect)
+
+    def draw_game_info(self):
+        """绘制游戏信息"""
+        # 绘制信息背景
+        info_rect = pygame.Rect(15, 260, 120, 80)
+        pygame.draw.rect(self.screen, WHITE, info_rect, border_radius=10)
+        pygame.draw.rect(self.screen, DARK_GRAY, info_rect, 2, border_radius=10)
         
-        # 显示当前阳光点数和分数
-        sun_text = font.render(f"Sun: {self.sun_points}", True, BLACK)
-        score_text = font.render(f"Score: {self.score}", True, BLACK)
-        self.screen.blit(sun_text, (10, 250))
-        self.screen.blit(score_text, (10, 280))
+        # 显示阳光点数
+        sun_text = self.font_medium.render(f"Sun: {self.sun_points}", True, ORANGE)
+        self.screen.blit(sun_text, (25, 270))
         
-        # 绘制正在拖拽的植物
-        if self.dragging and self.selected_plant:
-            color = PLANT_COLORS[self.selected_plant]
-            pygame.draw.rect(self.screen, color, 
-                           (self.drag_pos[0] - 20, self.drag_pos[1] - 20, 40, 40))
-        
-        # 绘制僵尸
+        # 显示分数
+        score_text = self.font_medium.render(f"Score: {self.score}", True, BLACK)
+        self.screen.blit(score_text, (25, 300))
+
+    def draw_dragging_plant(self):
+        """绘制正在拖拽的植物"""
+        color = PLANT_COLORS[self.selected_plant]
+        drag_rect = pygame.Rect(self.drag_pos[0] - 20, self.drag_pos[1] - 20, 40, 40)
+        pygame.draw.rect(self.screen, color, drag_rect, border_radius=8)
+        pygame.draw.rect(self.screen, BLACK, drag_rect, 2, border_radius=8)
+
+    def draw_zombies(self):
+        """绘制僵尸"""
         for zombie in self.zombies:
-            # 如果僵尸正在吃植物，绘制不同的颜色
-            zombie_color = (255, 100, 100) if zombie.eating else RED
+            # 根据状态选择颜色
+            if zombie.eating:
+                zombie_color = (255, 100, 100)  # 吃植物时变亮红色
+            elif zombie.jumping:
+                zombie_color = (180, 0, 0)      # 跳跃时变深红色
+            else:
+                zombie_color = RED
             
-            # 绘制僵尸圆形
-            pygame.draw.circle(self.screen, zombie_color, 
-                             (int(zombie.x), int(zombie.y)), 15)
+            # 绘制僵尸主体（圆形带阴影效果）
+            shadow_pos = (int(zombie.x + 2), int(zombie.y + 2))
+            pygame.draw.circle(self.screen, DARK_GRAY, shadow_pos, 15)  # 阴影
+            pygame.draw.circle(self.screen, zombie_color, (int(zombie.x), int(zombie.y)), 15)
+            pygame.draw.circle(self.screen, BLACK, (int(zombie.x), int(zombie.y)), 15, 2)  # 边框
+            
+            # 绘制僵尸眼睛
+            eye1_pos = (int(zombie.x - 5), int(zombie.y - 5))
+            eye2_pos = (int(zombie.x + 5), int(zombie.y - 5))
+            pygame.draw.circle(self.screen, WHITE, eye1_pos, 3)
+            pygame.draw.circle(self.screen, WHITE, eye2_pos, 3)
+            pygame.draw.circle(self.screen, BLACK, eye1_pos, 2)
+            pygame.draw.circle(self.screen, BLACK, eye2_pos, 2)
             
             # 绘制僵尸血条
-            health_ratio = zombie.health / zombie.max_health  # 计算血量比例
-            health_width = int(30 * health_ratio)  # 血条宽度
-            # 绘制红色血条
-            pygame.draw.rect(self.screen, RED,
-                           (zombie.x - 15, zombie.y - 25, health_width, 5))
-            # 绘制血条边框
-            pygame.draw.rect(self.screen, BLACK,
-                           (zombie.x - 15, zombie.y - 25, 30, 5), 1)
-        
-        # 绘制子弹
+            health_ratio = zombie.health / zombie.max_health
+            bar_width = 30
+            bar_height = 6
+            
+            # 血条背景
+            bar_bg_rect = pygame.Rect(zombie.x - bar_width//2, zombie.y - 28, bar_width, bar_height)
+            pygame.draw.rect(self.screen, DARK_GRAY, bar_bg_rect, border_radius=3)
+            
+            # 血条
+            health_width = int(bar_width * health_ratio)
+            bar_color = GREEN if health_ratio > 0.6 else YELLOW if health_ratio > 0.3 else RED
+            health_bar_rect = pygame.Rect(zombie.x - bar_width//2, zombie.y - 28, health_width, bar_height)
+            pygame.draw.rect(self.screen, bar_color, health_bar_rect, border_radius=3)
+
+    def draw_bullets(self):
+        """绘制子弹"""
         for bullet in self.bullets:
-            pygame.draw.circle(self.screen, BLUE, 
-                             (int(bullet.x), int(bullet.y)), 3)
+            # 绘制子弹阴影
+            shadow_pos = (int(bullet.x + 1), int(bullet.y + 1))
+            pygame.draw.circle(self.screen, DARK_GRAY, shadow_pos, 4)
+            
+            # 绘制子弹主体
+            pygame.draw.circle(self.screen, BLUE, (int(bullet.x), int(bullet.y)), 4)
+            pygame.draw.circle(self.screen, WHITE, (int(bullet.x - 1), int(bullet.y - 1)), 2)  # 高光效果
+
+    def draw_controls_help(self):
+        """绘制控制说明"""
+        help_rect = pygame.Rect(15, 350, 160, 120)
+        pygame.draw.rect(self.screen, WHITE, help_rect, border_radius=10)
+        pygame.draw.rect(self.screen, DARK_GRAY, help_rect, 2, border_radius=10)
         
-        pygame.display.flip()  # 更新显示
+        help_title = self.font_small.render("Controls:", True, BLACK)
+        self.screen.blit(help_title, (20, 355))
+        
+        controls = [
+            "1,2,3 - Select plant",
+            "Arrow keys - Move cursor", 
+            "Enter - Plant",
+            "ESC - Cancel",
+            "R - Restart"
+        ]
+        
+        for i, control in enumerate(controls):
+            text = self.font_small.render(control, True, DARK_GRAY)
+            self.screen.blit(text, (20, 375 + i * 18))
+
+    def draw_game_over_screen(self):
+        """绘制游戏结束界面"""
+        # 半透明遮罩
+        overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
+        overlay.set_alpha(128)
+        overlay.fill(BLACK)
+        self.screen.blit(overlay, (0, 0))
+        
+        # 游戏结束文本
+        game_over_text = self.font_title.render("GAME OVER", True, RED)
+        game_over_rect = game_over_text.get_rect(center=(WINDOW_WIDTH // 2, 200))
+        self.screen.blit(game_over_text, game_over_rect)
+        
+        # 最终分数
+        score_text = self.font_large.render(f"Final Score: {self.score}", True, WHITE)
+        score_rect = score_text.get_rect(center=(WINDOW_WIDTH // 2, 280))
+        self.screen.blit(score_text, score_rect)
+        
+        # 重新开始提示
+        restart_text = self.font_medium.render("Press R to Restart", True, YELLOW)
+        restart_rect = restart_text.get_rect(center=(WINDOW_WIDTH // 2, 350))
+        self.screen.blit(restart_text, restart_rect)
+        
+        pygame.display.flip()
     
     def run(self):
         """游戏主循环"""
