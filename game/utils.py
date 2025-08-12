@@ -1,6 +1,4 @@
-from .constants import *
-
-from .constants import *
+from .constants import *  # noqa
 
 def get_grid_pos(mouse_pos):
     """将鼠标位置转换为网格坐标"""

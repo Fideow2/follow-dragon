@@ -232,16 +232,7 @@ class Game:
         """缓出三次函数，让动画结束时更平滑"""
         return 1 - pow(1 - t, 3)
         
-    def get_grid_pos(self, mouse_pos):
-        """将鼠标位置转换为网格坐标"""
-        x, y = mouse_pos
-        grid_x = (x - GRID_START_X) // CELL_SIZE  # 计算网格X坐标
-        grid_y = (y - GRID_START_Y) // CELL_SIZE  # 计算网格Y坐标
-        
-        # 检查坐标是否在有效范围内
-        if 0 <= grid_x < GRID_WIDTH and 0 <= grid_y < GRID_HEIGHT:
-            return grid_x, grid_y
-        return None
+    # 删除了重复的 get_grid_pos 实现，直接使用 utils.get_grid_pos
     
     def can_place_plant(self, grid_x, grid_y):
         """检查是否可以在指定位置放置植物"""
@@ -557,7 +548,7 @@ class Game:
                             break
                     else:
                         # 如果没有点击卡片，检查是否点击了网格
-                        grid_pos = self.get_grid_pos(mouse_pos)
+                        grid_pos = get_grid_pos(mouse_pos)
                         if grid_pos and self.selected_plant:
                             grid_x, grid_y = grid_pos
                             if self.place_plant(self.selected_plant, grid_x, grid_y):
@@ -568,7 +559,7 @@ class Game:
             elif event.type == pygame.MOUSEBUTTONUP:
                 if event.button == 1 and self.dragging:  # 松开左键且正在拖拽
                     mouse_pos = pygame.mouse.get_pos()
-                    grid_pos = self.get_grid_pos(mouse_pos)
+                    grid_pos = get_grid_pos(mouse_pos)
                     if grid_pos and self.selected_plant:
                         grid_x, grid_y = grid_pos
                         self.place_plant(self.selected_plant, grid_x, grid_y)
